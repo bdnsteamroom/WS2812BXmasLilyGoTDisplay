@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Xmas Lights</title>
+<style>
+  :root { --bg:#0f1a14; --bar:#16261d; --text:#f3efe6; --muted:#9fb3a6; --red:#c8323c; --green:#2e8b57; --gold:#e0a526; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text);
+               font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  body { display:flex; flex-direction:column; }
+  header { display:flex; align-items:center; gap:12px; padding:10px 14px; background:var(--bar);
+           border-bottom:1px solid #24392c; flex-wrap:wrap; }
+  h1 { font-size:18px; margin:0 8px 0 0; letter-spacing:.3px; }
+  h1 span { color:var(--gold); }
+  button { font:inherit; font-weight:600; border:0; border-radius:8px; padding:9px 16px; cursor:pointer; color:#fff; }
+  #run  { background:var(--green); }
+  #stop { background:var(--red); }
+  #reset { background:#33473b; }
+  button:disabled { opacity:.5; cursor:default; }
+  #status { margin-left:auto; font-size:14px; color:var(--muted); display:flex; align-items:center; gap:8px; }
+  #dot { width:10px; height:10px; border-radius:50%; background:#555; }
+  #dot.on { background:#3ddc84; box-shadow:0 0 8px #3ddc84; }
+  #dot.off { background:#555; }
+  #dot.err { background:var(--red); }
+  #blockly { flex:1; min-height:0; }
+  #msg { position:fixed; left:50%; bottom:18px; transform:translateX(-50%); background:#000c; color:#fff;
+         padding:8px 14px; border-radius:8px; font-size:14px; opacity:0; transition:opacity .3s; pointer-events:none; }
+  #msg.show { opacity:1; }
+  .blocklyToolboxDiv { background:#1b2c22 !important; }
+  .blocklyTreeLabel { color:#e9efe9 !important; font-weight:600; }
+</style>
+</head>
+<body>
+<header>
+  <h1>&#127876; Xmas <span>Lights</span></h1>
+  <button id="run">&#9654; Run</button>
+  <button id="stop">&#9632; Stop</button>
+  <button id="reset" title="Replace the program with the example">Example</button>
+  <div id="status"><div id="dot"></div><span id="statusText">connecting&hellip;</span></div>
+</header>
+<div id="blockly"></div>
+<div id="msg"></div>
+
+<script src="blockly.js"></script>
+<script src="en.js"></script>
+<script>
+'use strict';
+
+// ---------------- Block definitions ----------------
+const C_EFFECT = '#c8323c', C_COLOUR = '#2e8b57', C_TIME = '#d4931a', C_LOOP = '#3d6db5', C_START = '#7a4fb0';
+
+Blockly.defineBlocksWithJsonArray([
+  { type: 'xmas_start', message0: 'when lights start', nextStatement: null,
+    colour: C_START, tooltip: 'The program starts here and runs from top to bottom.',
+    hat: 'cap' },
+  { type: 'xmas_effect', message0: 'show %1',
+    args0: [{ type: 'field_dropdown', name: 'EFFECT',
+              options: [['Rainbow','0'], ['Comet','1'], ['Confetti','2'], ['Breathe','3'], ['Solid','4'], ['Flash','5']] }],
+    previousStatement: null, nextStatement: null, colour: C_EFFECT,
+    tooltip: 'Switch to this animation. It keeps running until the next "show" block.' },
+  { type: 'xmas_colour', message0: 'set colour %1',
+    args0: [{ type: 'field_colour', name: 'COL', colour: '#ff0000' }],
+    previousStatement: null, nextStatement: null, colour: C_COLOUR,
+    tooltip: 'Colour used by Comet, Breathe and Solid.' },
+  { type: 'xmas_white', message0: 'set colour warm white',
+    previousStatement: null, nextStatement: null, colour: C_COLOUR,
+    tooltip: 'Classic warm-white (about 2700 K) for Comet, Breathe and Solid.' },
+  { type: 'xmas_bright', message0: 'set brightness %1 %%',
+    args0: [{ type: 'field_number', name: 'PCT', value: 40, min: 2, max: 100, precision: 1 }],
+    previousStatement: null, nextStatement: null, colour: C_COLOUR,
+    tooltip: 'Strip brightness, 2 to 100 percent.' },
+  { type: 'xmas_speed', message0: 'set speed %1 %%',
+    args0: [{ type: 'field_number', name: 'PCT', value: 100, min: 10, max: 1000, precision: 1 }],
+    previousStatement: null, nextStatement: null, colour: C_TIME,
+    tooltip: 'Animation speed: 100 is normal, 200 twice as fast, 50 half speed (10 to 1000).' },
+  { type: 'xmas_off', message0: 'lights off',
+    previousStatement: null, nextStatement: null, colour: C_EFFECT,
+    tooltip: 'Turn the strip off. The next "show" block turns it back on.' },
+  { type: 'xmas_wait', message0: 'wait %1 seconds',
+    args0: [{ type: 'field_number', name: 'SEC', value: 10, min: 0.1, max: 86400, precision: 0.1 }],
+    previousStatement: null, nextStatement: null, colour: C_TIME,
+    tooltip: 'Keep the current animation running for this long.' },
+  { type: 'xmas_repeat', message0: 'repeat %1 times', args0: [{ type: 'field_number', name: 'N', value: 3, min: 1, max: 10000, precision: 1 }],
+    message1: '%1', args1: [{ type: 'input_statement', name: 'DO' }],
+    previousStatement: null, nextStatement: null, colour: C_LOOP,
+    tooltip: 'Run the blocks inside this many times.' },
+  { type: 'xmas_forever', message0: 'repeat forever',
+    message1: '%1', args1: [{ type: 'input_statement', name: 'DO' }],
+    previousStatement: null, colour: C_LOOP,
+    tooltip: 'Run the blocks inside over and over.' },
+]);
+
+const effectBlock = (n) => ({ kind: 'block', type: 'xmas_effect', fields: { EFFECT: String(n) } });
+const toolbox = {
+  kind: 'categoryToolbox',
+  contents: [
+    { kind: 'category', name: 'Animations', colour: C_EFFECT,
+      contents: [effectBlock(0), effectBlock(1), effectBlock(2), effectBlock(3), effectBlock(4), effectBlock(5),
+                 { kind: 'block', type: 'xmas_off' }] },
+    { kind: 'category', name: 'Colour', colour: C_COLOUR,
+      contents: [
+        { kind: 'block', type: 'xmas_colour', fields: { COL: '#ff0000' } },
+        { kind: 'block', type: 'xmas_colour', fields: { COL: '#00c000' } },
+        { kind: 'block', type: 'xmas_colour', fields: { COL: '#ffaa00' } },
+        { kind: 'block', type: 'xmas_white' },
+        { kind: 'block', type: 'xmas_bright' }] },
+    { kind: 'category', name: 'Timing', colour: C_TIME,
+      contents: [{ kind: 'block', type: 'xmas_wait' },
+                 { kind: 'block', type: 'xmas_wait', fields: { SEC: 30 } },
+                 { kind: 'block', type: 'xmas_wait', fields: { SEC: 60 } },
+                 { kind: 'block', type: 'xmas_speed', fields: { PCT: 50 } },
+                 { kind: 'block', type: 'xmas_speed', fields: { PCT: 100 } },
+                 { kind: 'block', type: 'xmas_speed', fields: { PCT: 200 } }] },
+    { kind: 'category', name: 'Loops', colour: C_LOOP,
+      contents: [{ kind: 'block', type: 'xmas_forever' }, { kind: 'block', type: 'xmas_repeat' }] },
+  ]
+};
+
+const theme = Blockly.Theme.defineTheme('xmas', {
+  base: Blockly.Themes.Classic,
+  componentStyles: {
+    workspaceBackgroundColour: '#13211a', toolboxBackgroundColour: '#1b2c22',
+    toolboxForegroundColour: '#e9efe9', flyoutBackgroundColour: '#22362a',
+    flyoutForegroundColour: '#e9efe9', flyoutOpacity: 0.95, scrollbarColour: '#3b5547',
+    insertionMarkerColour: '#ffffff', insertionMarkerOpacity: 0.3,
+  },
+  fontStyle: { family: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif', weight: '600', size: 12 },
+  startHats: true,
+});
+
+const ws = Blockly.inject('blockly', {
+  toolbox, theme, media: 'media/', sounds: false, trashcan: true,
+  renderer: 'zelos', move: { scrollbars: true, drag: true, wheel: true },
+  zoom: { controls: true, wheel: true, startScale: 0.9, maxScale: 2, minScale: 0.4, pinch: true },
+  grid: { spacing: 24, length: 2, colour: '#1f3227', snap: true },
+});
+ws.addChangeListener(Blockly.Events.disableOrphans);
+
+// ---------------- Example program ----------------
+// blk(type, fields, inputs) makes one block; seq(...) links blocks top to bottom
+const blk = (type, fields, inputs) => {
+  const b = { type };
+  if (fields) b.fields = fields;
+  if (inputs) b.inputs = inputs;
+  return b;
+};
+const seq = (...bs) => {
+  for (let i = 0; i < bs.length - 1; i++) bs[i].next = { block: bs[i + 1] };
+  return bs[0];
+};
+const show = (n) => blk('xmas_effect', { EFFECT: String(n) });
+const wait = (s) => blk('xmas_wait', { SEC: s });
+const colour = (c) => blk('xmas_colour', { COL: c });
+
+const EXAMPLE = { blocks: { languageVersion: 0, blocks: [Object.assign(seq(
+  blk('xmas_start'),
+  blk('xmas_bright', { PCT: 40 }),
+  blk('xmas_forever', null, { DO: { block: seq(
+    show(0), wait(20),
+    colour('#ff0000'), show(1), wait(15),
+    blk('xmas_speed', { PCT: 200 }), show(2), wait(20),
+    blk('xmas_speed', { PCT: 100 }), blk('xmas_white'), show(3), wait(15),
+    colour('#ffaa00'), show(5), wait(5),
+    blk('xmas_repeat', { N: 3 }, { DO: { block: seq(
+      colour('#ff0000'), show(4), wait(2),
+      colour('#00c000'), wait(2)) } })) } })
+), { x: 30, y: 30, deletable: false })] } };
+
+function ensureStart() {
+  const starts = ws.getBlocksByType('xmas_start', false);
+  if (starts.length === 0) {
+    const b = ws.newBlock('xmas_start');
+    b.initSvg(); b.render(); b.moveBy(30, 30);
+  }
+  ws.getBlocksByType('xmas_start', false).forEach(b => b.setDeletable(false));
+}
+
+// ---------------- Compiler: blocks -> step list ----------------
+// Ops sent to the board (all numbers):
+//   [1, effect]      show effect 0..4          [2, r, g, b]  set colour
+//   [3]              warm white                 [4, pct]      brightness %
+//   [5, ms]          wait                       [6]           lights off
+//   [7, n]           loop start (n=0: forever)  [8]           loop end
+//   [9, pct]         animation speed %
+let blockIds = [];   // op index -> block id, for highlighting the running block
+
+function compile() {
+  const start = ws.getBlocksByType('xmas_start', false)[0];
+  const ops = []; blockIds = [];
+  const emit = (op, block) => { ops.push(op); blockIds.push(block.id); };
+  function chain(block) {
+    for (let b = block; b; b = b.getNextBlock()) {
+      if (!b.isEnabled()) continue;
+      switch (b.type) {
+        case 'xmas_effect': emit([1, Number(b.getFieldValue('EFFECT'))], b); break;
+        case 'xmas_colour': {
+          const h = b.getFieldValue('COL');
+          emit([2, parseInt(h.substr(1, 2), 16), parseInt(h.substr(3, 2), 16), parseInt(h.substr(5, 2), 16)], b);
+          break;
+        }
+        case 'xmas_white':  emit([3], b); break;
+        case 'xmas_bright': emit([4, Math.round(b.getFieldValue('PCT'))], b); break;
+        case 'xmas_wait':   emit([5, Math.round(b.getFieldValue('SEC') * 1000)], b); break;
+        case 'xmas_off':    emit([6], b); break;
+        case 'xmas_speed':  emit([9, Math.round(b.getFieldValue('PCT'))], b); break;
+        case 'xmas_repeat':
+        case 'xmas_forever':
+          emit([7, b.type === 'xmas_forever' ? 0 : Math.round(b.getFieldValue('N'))], b);
+          chain(b.getInputTargetBlock('DO'));
+          emit([8], b);
+          break;
+      }
+    }
+  }
+  chain(start ? start.getNextBlock() : null);
+  return ops;
+}
+
+function checkProgram(ops) {
+  // A loop with no wait inside would switch effects instantly forever.
+  const stack = [];
+  for (const op of ops) {
+    if (op[0] === 7) stack.push(false);
+    else if (op[0] === 5) stack.forEach((_, i) => stack[i] = true);
+    else if (op[0] === 8 && stack.pop() === false) return 'Every loop needs a "wait" block inside it.';
+  }
+  if (ops.length === 0) return 'Add some blocks under "when lights start".';
+  if (ops.length > 500) return 'The program is too long (500 steps maximum).';
+  return null;
+}
+
+// ---------------- Talking to the board ----------------
+const $ = (id) => document.getElementById(id);
+let dirty = false, loading = true;
+
+function toast(text) {
+  const m = $('msg'); m.textContent = text; m.classList.add('show');
+  clearTimeout(toast.t); toast.t = setTimeout(() => m.classList.remove('show'), 2500);
+}
+
+async function run() {
+  const ops = compile();
+  const problem = checkProgram(ops);
+  if (problem) { toast(problem); return; }
+  $('run').disabled = true;
+  try {
+    const body = JSON.stringify({ prog: ops, ws: JSON.stringify(Blockly.serialization.workspaces.save(ws)) });
+    const r = await fetch('api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+    if (!r.ok) throw new Error(await r.text() || r.status);
+    dirty = false;
+    toast('Running, and saved on the lights');
+  } catch (e) { toast('Could not send: ' + e.message); }
+  $('run').disabled = false;
+}
+
+async function stop() {
+  try { await fetch('api/stop', { method: 'POST' }); toast('Stopped: the touch screen is in control'); }
+  catch (e) { toast('Could not reach the lights'); }
+}
+
+const EFFECTS = ['Rainbow', 'Comet', 'Confetti', 'Breathe', 'Solid', 'Flash'];
+let lastHighlight = null;
+
+async function poll() {
+  try {
+    const s = await (await fetch('api/status')).json();
+    $('dot').className = s.running ? 'on' : 'off';
+    let t = s.running ? 'Program running' : 'Manual (touch screen)';
+    t += ' · ' + (s.power ? EFFECTS[s.effect] : 'off') + ' · ' + Math.round(s.bright * 100 / 255) + '%'
+       + (s.speed !== 100 ? ' · speed ' + s.speed + '%' : '');
+    $('statusText').textContent = t;
+    const id = (s.running && !dirty && s.pc >= 0) ? blockIds[s.pc] : null;
+    if (id !== lastHighlight) { ws.highlightBlock(id || null); lastHighlight = id; }
+  } catch (e) {
+    $('dot').className = 'err'; $('statusText').textContent = 'lights not reachable';
+  }
+  setTimeout(poll, 1000);
+}
+
+async function load() {
+  let loaded = false;
+  try {
+    const r = await fetch('api/program');
+    if (r.ok) {
+      const text = await r.text();
+      if (text.length > 2) { Blockly.serialization.workspaces.load(JSON.parse(text), ws); loaded = true; }
+    }
+  } catch (e) { /* fall back to the example */ }
+  if (!loaded) Blockly.serialization.workspaces.load(EXAMPLE, ws);
+  ensureStart();
+  compile();                 // build the block-id map so the running block can be highlighted
+  loading = false;
+}
+
+ws.addChangeListener((e) => {
+  if (loading || e.isUiEvent) return;
+  dirty = true;
+  if (lastHighlight) { ws.highlightBlock(null); lastHighlight = null; }
+  if (e.type === Blockly.Events.BLOCK_DELETE) ensureStart();
+});
+
+$('run').onclick = run;
+$('stop').onclick = stop;
+$('reset').onclick = () => {
+  if (!confirm('Replace the program on screen with the example? (Nothing is sent until you press Run.)')) return;
+  loading = true; ws.clear(); Blockly.serialization.workspaces.load(EXAMPLE, ws); ensureStart(); loading = false; dirty = true;
+};
+
+load().then(poll);
+</script>
+</body>
+</html>
